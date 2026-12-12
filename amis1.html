@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html>
+<head>
+	<title>AMIS (1)</title>
+	<meta charset="utf-8">
+	<style type="text/css">
+		textarea {
+			resize: none;
+		}
+		.partError {
+			color: red;
+		}
+		.partSuccess {
+			color: green;
+		}
+	</style>
+</head>
+<body>
+<h1>Another Memory In Safety (1)</h1>
+
+Que souhaitez-vous faire ?<br>
+<select id="mode">
+	<option value="modeUnset">Choisissez une action</option>
+	<option value="modeAnonVerify">Vérifier les signatures anonymes</option>
+	<option value="modeAnonSign">Créer les signatures anonymes</option>
+</select>
+<br><br>
+
+Aide : <span id="baseHelp" class="help">Choisissez une action ci-dessus.</span><br><br>
+
+<table>
+	<tr>
+		<td>Clé privée</td>
+		<td><textarea disabled rows=2 cols=40 id="privateKey"></textarea></td>
+		<td><button disabled class="copyText">Copier</button></td>
+		<td id="privateKeyHelp" class="help"></td>
+	</tr>
+	<tr>
+		<td>Clé publique</td>
+		<td><textarea disabled rows=2 cols=40 id="publicKey"></textarea></td>
+		<td><button disabled class="copyText">Copier</button></td>
+		<td id="publicKeyHelp" class="help"></td>
+	</tr>
+	<tr>
+		<td>Parts</td>
+		<td><button disabled id="partAdd">+</button></td>
+		<td></td>
+		<td id="partsHelp" class="help"></td>
+	</tr>
+</table>
+<table>
+	<thead>
+		<tr id="partHeader">
+			<th># de série</th>
+			<th>Signature</th>
+			<th>Valide</th>
+			<th>Supprimer</th>
+			<th>Copier</th>
+		</tr>
+	</thead>
+	<tbody id="parts">
+		<tr class="part">
+			<td><textarea disabled rows=1 cols=10 class="partSerial"></textarea></td>
+			<td><textarea disabled rows=4 cols=40 class="partSig"></textarea></td>
+			<td class="partValid">?</td>
+			<td><button disabled class="partDel">Suppr</button></td>
+			<td><button disabled class="partCopy">Copier</button></td>
+		</tr>
+	</tbody>
+</table>
+<button disabled id="verify">Vérifier</button> <button disabled id="sign">Signer</button>
+<script type="text/javascript" src="common.js"></script>
+<script type="text/javascript">
+	const AMIS_STEP = 1;
+	async function partCheckAnon(elem, publicKey, privateKey) {
+		const serial = elem.querySelectorAll(".partSerial")[0].value;
+		if (!/^[A-Za-z0-9_]{1,16}$/.test(serial)) {
+			return partError(elem, "# série invalide");
+		}
+
+		const sigHex = elem.querySelectorAll(".partSig")[0].value;
+		let sig = null;
+		if (sigHex == "" && typeof privateKey != "undefined") {
+			// Generate
+			sig = await partSignAnon(serial, privateKey);
+			elem.querySelectorAll(".partSig")[0].value = hexFormatLong(bytesToHex(sig));
+		} else {
+			sig = hexToBytes(sigHex);
+		}
+
+		if (!(await partVerifyAnon(serial, sig, publicKey))) {
+			partError(elem, "Signature KO");
+		} else {
+			partSuccess(elem);
+		}
+	}
+	async function partSignAnon(serial, privateKey) {
+		let data = partAssembleAnon(serial);
+		const encoder = new TextEncoder();
+		encodedData = encoder.encode(data);
+		return await crypto.subtle.sign(
+			{ name: "Ed25519" },
+			privateKey,
+			encodedData,
+		);
+	}
+	async function partVerifyAnon(serial, sig, publicKey) {
+		let data = partAssembleAnon(serial);
+		const encoder = new TextEncoder();
+		encodedData = encoder.encode(data);
+		return await crypto.subtle.verify(
+			{ name: "Ed25519" },
+			publicKey,
+			sig,
+			encodedData,
+		);
+	}
+	function partAssembleAnon(serial, sig) {
+		if (typeof sig != "undefined") {
+			return "s:"+serial+";d:;n:;v:;s:"+bytesToHex(sig);
+		}
+		return "s:"+serial+";d:;n:;v:";
+	}
+
+	/*************/
+	/** ACTIONS **/
+	/*************/
+	async function verifyAnon() {
+		// Load key
+		let hex = document.getElementById("publicKey").value;
+		publicKey = await importKey("public", hexToBytes(hex));
+		// Load parts
+		const partsElems = document.querySelectorAll(".part");
+		for (let i = 0; i < partsElems.length; i++) {
+			await partCheckAnon(partsElems[i], publicKey);
+		}
+	}
+	async function signAnon() {
+		// Load private key, generate if not
+		hex = document.getElementById("privateKey").value;
+		let keyPair = null;
+		if (hex == "") {
+			keyPair = await generatePrivateKey();
+			document.getElementById("privateKey").value = hexFormatLong(bytesToHex((await exportKey(keyPair.privateKey))));
+			document.getElementById("publicKey").value = hexFormatLong(bytesToHex((await exportKey(keyPair.publicKey))));
+		} else {
+			keyPair = await importKey("private", hexToBytes(hex));
+			document.getElementById("publicKey").value = hexFormatLong(bytesToHex((await exportKey(keyPair.publicKey))));
+		}
+		// Load parts
+		const partsElems = document.querySelectorAll(".part");
+		for (let i = 0; i < partsElems.length; i++) {
+			await partCheckAnon(partsElems[i], keyPair.publicKey, keyPair.privateKey);
+		}
+	}
+
+	/**********/
+	/** BOOT **/
+	/**********/
+	document.getElementById("mode").onchange = function() {
+		modeUpdate(this.value);
+	};
+	modeUpdate(document.getElementById("mode").value);
+	document.querySelectorAll(".copyText").forEach(elem => {elem.onclick = function() {
+		setClipboard(this.parentElement.parentElement.querySelectorAll("textarea")[0].value);
+	}});
+	document.querySelectorAll(".partDel")[0].onclick = partDel;
+	// document.querySelectorAll(".partCopy")[0].onclick = partCopy;
+	document.getElementById("partAdd").onclick = partAdd;
+	document.getElementById("verify").onclick = verifyAnon;
+	document.getElementById("sign").onclick = signAnon;
+</script>
+</body>
+</html>

@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html>
+<head>
+	<title>AMIS (2)</title>
+	<meta charset="utf-8">
+	<style type="text/css">
+		textarea {
+			resize: none;
+		}
+		.partError {
+			color: red;
+		}
+		.partSuccess {
+			color: green;
+		}
+	</style>
+</head>
+<body>
+<h1>Another Memory In Safety (2)</h1>
+
+Que souhaitez-vous faire ?<br>
+<select id="mode">
+	<option value="modeUnset">Choisissez une action</option>
+	<option value="modeUnlock">Obtenir le mot de passe</option>
+	<option value="modeLock">Protéger le mot de passe</option>
+</select>
+<br><br>
+
+Aide : <span id="baseHelp" class="help">Choisissez une action ci-dessus.</span><br><br>
+
+<table>
+	<tr>
+		<td>Mot de passe</td>
+		<td><textarea disabled rows=2 cols=40 id="cleartext"></textarea></td>
+		<td><button disabled class="copyText">Copier</button></td>
+		<td id="cleartextHelp" class="help"></td>
+	</tr>
+	<tr>
+		<td>Mot de passe chiffré</td>
+		<td><textarea disabled rows=6 cols=40 id="ciphertext"></textarea></td>
+		<td><button disabled class="copyText">Copier</button></td>
+		<td id="ciphertextHelp" class="help"></td>
+	</tr>
+	<tr>
+		<td>Clé secrète</td>
+		<td><textarea disabled rows=2 cols=40 id="secretKey"></textarea></td>
+		<td><button disabled class="copyText">Copier</button></td>
+		<td id="secretKeyHelp" class="help"></td>
+	</tr>
+	<tr>
+		<td>Clé privée</td>
+		<td><textarea disabled rows=2 cols=40 id="privateKey"></textarea></td>
+		<td><button disabled class="copyText">Copier</button></td>
+		<td id="privateKeyHelp" class="help"></td>
+	</tr>
+	<tr>
+		<td>Clé publique</td>
+		<td><textarea disabled rows=2 cols=40 id="publicKey"></textarea></td>
+		<td><button disabled class="copyText">Copier</button></td>
+		<td id="publicKeyHelp" class="help"></td>
+	</tr>
+	<tr>
+		<td>Parts</td>
+		<td><button disabled id="partAdd">+</button></td>
+		<td></td>
+		<td id="partsHelp" class="help"></td>
+	</tr>
+</table>
+<table>
+	<thead>
+		<tr id="partHeader">
+			<th># de série</th>
+			<th>Date</th>
+			<th>Nom</th>
+			<th>Fragment</th>
+			<th>Signature</th>
+			<th>Valide</th>
+			<th>Supprimer</th>
+			<th>Copier</th>
+		</tr>
+	</thead>
+	<tbody id="parts">
+		<tr id="partCorrector" class="part">
+			<td><textarea disabled rows=1 cols=10 class="partSerial"></textarea></td>
+			<td><textarea disabled rows=1 cols=10 class="partDate"></textarea></td>
+			<td><textarea disabled rows=1 cols=17 id="partCorrectorName" class="partName" value="__CORRECTION"></textarea></td>
+			<td><textarea disabled rows=2 cols=40 class="partShard"></textarea></td>
+			<td><textarea disabled rows=4 cols=40 class="partSig"></textarea></td>
+			<td class="partValid">?</td>
+			<td>Impossible</td>
+			<td><button disabled class="partCopy">Copier</button></td>
+		</tr>
+	</tbody>
+</table>
+<button disabled id="authenticate">Authentifier</button> <button disabled id="cipher">Chiffrer</button> <button disabled id="decipher">Déchiffrer</button>
+<script type="text/javascript" src="common.js"></script>
+<script type="text/javascript">
+	const AMIS_STEP = 2;
+	async function partCheck(elem, publicKey, privateKey) {
+		let serial = elem.querySelectorAll(".partSerial")[0].value;
+		if (!/^[A-Za-z0-9_]{1,16}$/.test(serial)) {
+			return partError(elem, "# série invalide");
+		}
+
+		let date = elem.querySelectorAll(".partDate")[0].value;
+		if (date == "") {
+			date = getDate();
+			elem.querySelectorAll(".partDate")[0].value = date;
+		} else {
+			// Check date is valid (not really necessary though...)
+			let tmp = new Date(date);
+			if (isNaN(tmp.getTime())) {
+				return partError(elem, "Date invalide");
+			}
+		}
+
+		let name = elem.querySelectorAll(".partName")[0].value;
+		if (name == "") {
+			return partError(elem, "Nom manquant");
+		} else {
+			// Check <= 16 alphanum and underscore
+			if (!/^[A-Za-z0-9_]{1,16}$/.test(name)) {
+				return partError(elem, "Nom invalide");
+			}
+		}
+
+		let shardHex = elem.querySelectorAll(".partShard")[0].value;
+		let shard = null;
+		if (shardHex == "") {
+			// Gen shard
+			shard = generateRandom();
+			elem.querySelectorAll(".partShard")[0].value = hexFormatLong(bytesToHex(shard));
+		} else {
+			shard = hexToBytes(shardHex);
+		}
+		if (shard.length != 32) {
+			return partError(elem, "Fragment invalide");
+		}
+
+		let sigHex = elem.querySelectorAll(".partSig")[0].value;
+		let sig = null;
+		let sigValid = false;
+		if (sigHex == "") {
+			// Gen sig
+			sig = await partSign(serial, date, name, shard, privateKey);
+			elem.querySelectorAll(".partSig")[0].value = hexFormatLong(bytesToHex(sig));
+		} else {
+			sig = hexToBytes(sigHex);
+		}
+		if (!(await partVerify(serial, date, name, shard, sig, publicKey))) {
+			partError(elem, "Signature KO");
+			// Don't block copy over signature
+		} else {
+			partSuccess(elem);
+			sigValid = true;
+		}
+
+		return {
+			"serial": serial,
+			"date": date,
+			"name": name,
+			"shard": shard,
+			"sig": sig,
+			"sigValid": sigValid,
+			"assembled": partAssemble(serial, date, name, shard, sig)
+		};
+	}
+	async function partCheckAnonymous(publicKey) {
+		const elem = document.getElementById("partCorrector");
+		const serial = elem.querySelectorAll(".partSerial")[0].value;
+		if (!/^[A-Za-z0-9_]{1,16}$/.test(serial)) {
+			return partError(elem, "# série invalide");
+		}
+
+		const sigHex = elem.querySelectorAll(".partSig")[0].value;
+		const sig = hexToBytes(sigHex);
+
+		if (!(await partVerify(serial, "", "", "", sig, publicKey))) {
+			return partError(elem, "Signature KO");
+		}
+
+		partSuccess(elem);
+
+		return true;
+	}
+	async function partSign(serial, date, name, shard, privateKey) {
+		let data = partAssemble(serial, date, name, shard);
+		const encoder = new TextEncoder();
+		encodedData = encoder.encode(data);
+		return await crypto.subtle.sign(
+			{ name: "Ed25519" },
+			privateKey,
+			encodedData,
+		);
+	}
+	async function partVerify(serial, date, name, shard, sig, publicKey) {
+		let data = partAssemble(serial, date, name, shard);
+		const encoder = new TextEncoder();
+		encodedData = encoder.encode(data);
+		return await crypto.subtle.verify(
+			{ name: "Ed25519" },
+			publicKey,
+			sig,
+			encodedData,
+		);
+	}
+	function partAssemble(serial, date, name, shard, sig) {
+		if (typeof sig != "undefined") {
+			return "s:"+serial+";d:"+date+";n:"+name+";v:"+bytesToHex(shard)+";s:"+bytesToHex(sig);
+		}
+		return "s:"+serial+";d:"+date+";n:"+name+";v:"+bytesToHex(shard);
+	}
+	function partAssembleObj(obj) {
+		partAssemble(obj.serial, obj.date, obj.name, obj.shard, obj.sig);
+	}
+
+
+	/*************/
+	/** ACTIONS **/
+	/*************/
+	async function authenticate() {
+		// Load key
+		let hex = document.getElementById("publicKey").value;
+		publicKey = await importKey("public", hexToBytes(hex));
+		// Run check
+		partCheckAnonymous(publicKey);
+	}
+
+	async function cipher() {
+		// Load key, generate if not
+		let hex = document.getElementById("secretKey").value;
+		let secretKey = null;
+		if (hex == "") {
+			secretKey = await generateSecretKey();
+			document.getElementById("secretKey").value = hexFormatLong(bytesToHex((await exportKey(secretKey))));
+		} else {
+			secretKey = await importKey("secret", hexToBytes(hex));
+		}
+		// Load private key, generate if not
+		hex = document.getElementById("privateKey").value;
+		let keyPair = null;
+		if (hex == "") {
+			keyPair = await generatePrivateKey();
+			document.getElementById("privateKey").value = hexFormatLong(bytesToHex((await exportKey(keyPair.privateKey))));
+			document.getElementById("publicKey").value = hexFormatLong(bytesToHex((await exportKey(keyPair.publicKey))));
+		} else {
+			keyPair = await importKey("private", hexToBytes(hex));
+		}
+		// Load parts
+		const partsElems = document.querySelectorAll(".part");
+		const partsCount = partsElems.length;
+		const parts = {};
+		let corrShard = await exportKey(secretKey);
+		let corrPart = null;
+		let error = false;
+		for (let i = 0; i < partsElems.length; i++) {
+			const part = await partCheck(partsElems[i], keyPair.publicKey, keyPair.privateKey);
+			if (part === false) {
+				error = true;
+				break;
+			}
+			parts[part.name] = part;
+			if (part.name == "__CORRECTION") {
+				corrPart = partsElems[i];
+			} else {
+				corrShard = xorBytes(corrShard, part.shard);
+			}
+		}
+		if (error) {
+			return;
+		}
+		// Update correction shard
+		corrPart.querySelectorAll(".partShard")[0].value = hexFormatLong(bytesToHex(corrShard));
+		corrPart.querySelectorAll(".partSig")[0].value = "";
+		parts["__CORRECTION"] = partCheck(corrPart, keyPair.publicKey, keyPair.privateKey);
+
+		// Encrypt
+		const ciphertext = await encryptData(stringToBytes(document.getElementById("cleartext").value), secretKey);
+		document.getElementById("ciphertext").value = hexFormatLong(bytesToHex(ciphertext));
+	}
+	async function decipher() {
+		// Load public key
+		let publicKey = await importKey("public", hexToBytes(document.getElementById("publicKey").value));
+
+		// Check and xor every part shards
+		const partsElems = document.querySelectorAll(".part");
+		let error = false;
+		let keyBytes = new Uint8Array(32);
+		for (let i = 0; i < partsElems.length; i++) {
+			const part = await partCheck(partsElems[i], publicKey);
+			if (part === false || part.sigValid === false) {
+				error = true;
+				break;
+			}
+			keyBytes = xorBytes(keyBytes, part.shard);
+		}
+		if (error) {
+			return;
+		}
+
+		// Set secret
+		document.getElementById("secretKey").value = hexFormatLong(bytesToHex(keyBytes));
+		const secretKey = await importKey("secret", keyBytes);
+
+		// Decrypt
+		const ciphertext = hexToBytes(document.getElementById("ciphertext").value);
+		const cleartext = await decryptData(ciphertext, secretKey);
+
+		// Print
+		document.getElementById("cleartext").value = bytesToString(cleartext);
+	}
+
+	/**********/
+	/** BOOT **/
+	/**********/
+	document.getElementById("mode").onchange = function() {
+		modeUpdate(this.value);
+	};
+	document.getElementById("partCorrectorName").value = "__CORRECTION";
+	modeUpdate(document.getElementById("mode").value);
+	document.querySelectorAll(".copyText").forEach(elem => {elem.onclick = function() {
+		setClipboard(this.parentElement.parentElement.querySelectorAll("textarea")[0].value);
+	}});
+	// document.querySelectorAll(".partCopy")[0].onclick = partCopy;
+	document.getElementById("partAdd").onclick = partAdd;
+	document.getElementById("authenticate").onclick = authenticate;
+	document.getElementById("cipher").onclick = cipher;
+	document.getElementById("decipher").onclick = decipher;
+</script>
+</body>
+</html>
